@@ -14,5 +14,9 @@ export default defineConfig({
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
     server: { entry: "server" },
+    // Static output: "/" is rendered to index.html at build time (no per-request server work),
+    // which keeps the app ready for static hosts such as GitHub Pages.
+    pages: [{ path: "/" }],
+    prerender: { enabled: true, autoStaticPathsDiscovery: false },
   },
 });

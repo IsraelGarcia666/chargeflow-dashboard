@@ -16,6 +16,9 @@ const buttonVariants = cva(
         secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
+        cockpit:
+          "border border-primary/40 bg-primary/10 font-display uppercase tracking-[0.14em] text-primary hover:bg-primary/20 hover:glow",
+        halt: "border border-destructive/50 bg-destructive/10 font-display uppercase tracking-[0.14em] text-destructive hover:bg-destructive/20",
       },
       size: {
         default: "h-9 px-4 py-2",

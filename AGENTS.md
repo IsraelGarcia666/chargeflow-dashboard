@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- All charging rules live as pure functions in `src/lib/charging.ts`; UI and the simulation hook only call its exported functions. Why: the user's original charging logic must be dropped in there unchanged without touching the UI.
+- The app is a static frontend: no server functions, server routes, or backend; demo data lives in `src/lib/energy-data.ts` and `/` is prerendered in `vite.config.ts`. Why: target is eventual GitHub Pages hosting.
+- Live values come from `useChargingSim` (timers only inside `useEffect`). Why: keeps SSR/prerender deterministic and lets the build exit.
