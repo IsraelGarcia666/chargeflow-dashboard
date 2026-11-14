@@ -1,13 +1,13 @@
 import { Car, Home, Sun, UtilityPole } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { fmtKW } from "@/lib/format";
+import { fmtHour, fmtKW } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { ChargingSim } from "@/hooks/use-charging-sim";
+import type { Optimizer } from "@/hooks/use-optimizer";
 
-import { HudPanel } from "./HudPanel";
+import { DataTag, HudPanel } from "./HudPanel";
 
-const MIN_FLOW = 0.05;
+const MIN_FLOW = 0.005;
 
 // Node positions in a 400 x 320 viewBox; hub sits in the middle.
 const HUB = { x: 200, y: 160 };
@@ -18,48 +18,51 @@ const NODES = {
   car: { x: 200, y: 278 },
 };
 
-export function EnergyFlow({ sim }: { sim: ChargingSim }) {
-  const { derived } = sim;
-  const { split } = derived;
-  const gridImport = split.gridToHome + split.gridToCar;
-  const gridExport = split.solarToGrid;
-  const gridNet = gridImport - gridExport;
+export function EnergyFlow({ opt }: { opt: Optimizer }) {
+  const { inputs, flow } = opt;
 
   return (
-    <HudPanel kicker="Live" title="Home energy flow" className="h-full">
+    <HudPanel
+      kicker={
+        <>
+          {fmtHour(inputs.hour)} <DataTag kind="calculated" />
+        </>
+      }
+      title="Energy flow"
+      className="h-full"
+    >
       <div className="relative mx-auto aspect-[5/4] w-full max-w-md">
         <svg viewBox="0 0 400 320" className="absolute inset-0 size-full" aria-hidden="true">
           <circle cx={HUB.x} cy={HUB.y} r="54" className="fill-none stroke-border" strokeDasharray="2 6" />
-          <FlowLine from={NODES.solar} kw={derived.solarKW} className="stroke-solar" />
-          <FlowLine
-            from={NODES.grid}
-            kw={Math.abs(gridNet)}
-            reverse={gridNet < 0}
-            className="stroke-grid"
+          <FlowLine from={NODES.solar} kw={flow.solarToCar} className="stroke-solar" />
+          <FlowLine from={NODES.grid} kw={flow.gridToCar} className="stroke-grid" />
+          <path
+            d={`M ${NODES.home.x} ${NODES.home.y} L ${HUB.x} ${HUB.y}`}
+            className="stroke-border"
+            strokeWidth="2"
+            strokeDasharray="3 6"
+            fill="none"
           />
-          <FlowLine from={NODES.home} kw={derived.homeKW} reverse className="stroke-home" />
-          <FlowLine from={NODES.car} kw={derived.chargeKW} reverse className="stroke-vehicle" />
+          <FlowLine from={NODES.car} kw={inputs.demand} reverse className="stroke-vehicle" />
           <circle cx={HUB.x} cy={HUB.y} r="6" className="fill-primary" />
         </svg>
 
-        <Node pos={NODES.solar} icon={<Sun />} label="Solar" kw={derived.solarKW} tone="solar" />
-        <Node
-          pos={NODES.grid}
-          icon={<UtilityPole />}
-          label={gridNet < 0 ? "Export" : "Grid"}
-          kw={Math.abs(gridNet)}
-          tone="grid"
-        />
-        <Node pos={NODES.home} icon={<Home />} label="Home" kw={derived.homeKW} tone="home" />
-        <Node pos={NODES.car} icon={<Car />} label="Car" kw={derived.chargeKW} tone="vehicle" />
+        <Node pos={NODES.solar} icon={<Sun />} label="Solar" value={`${fmtKW(inputs.solar)} kW`} tone="solar" idle={inputs.solar <= MIN_FLOW} />
+        <Node pos={NODES.grid} icon={<UtilityPole />} label="Grid" value={`${fmtKW(flow.gridToCar)} kW`} tone="grid" idle={flow.gridToCar <= MIN_FLOW} />
+        <Node pos={NODES.home} icon={<Home />} label="Home" value="Not modelled" tone="home" disabled />
+        <Node pos={NODES.car} icon={<Car />} label="EV demand" value={`${fmtKW(inputs.demand)} kW`} tone="vehicle" idle={inputs.demand <= MIN_FLOW} />
       </div>
 
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <Breakdown label="Solar → car" value={split.solarToCar} />
-        <Breakdown label="Grid → car" value={split.gridToCar} />
-        <Breakdown label="Solar → home" value={split.solarToHome} />
-        <Breakdown label="Solar → export" value={split.solarToGrid} />
+        <Breakdown label="Solar → car" value={`${fmtKW(flow.solarToCar)} kW`} />
+        <Breakdown label="Grid → car" value={`${fmtKW(flow.gridToCar)} kW`} />
+        <Breakdown label="Solar left over" value={`${fmtKW(flow.unusedSolar)} kW`} muted />
+        <Breakdown label="Home use" value="Not modelled" muted />
       </dl>
+      <p className="mt-3 text-xs text-muted-foreground">
+        Solar covers the car first and the grid supplies the rest. Household use and leftover solar
+        aren't part of the calculation.
+      </p>
     </HudPanel>
   );
 }
@@ -104,16 +107,19 @@ function Node({
   pos,
   icon,
   label,
-  kw,
+  value,
   tone,
+  idle = false,
+  disabled = false,
 }: {
   pos: { x: number; y: number };
   icon: ReactNode;
   label: string;
-  kw: number;
+  value: string;
   tone: keyof typeof TONE;
+  idle?: boolean;
+  disabled?: boolean;
 }) {
-  const idle = kw <= MIN_FLOW;
   return (
     <div
       className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
@@ -122,25 +128,25 @@ function Node({
       <div
         className={cn(
           "flex size-12 items-center justify-center rounded-full border-2 bg-card [&_svg]:size-5",
-          TONE[tone],
-          idle && "opacity-50",
+          disabled ? "border-dashed border-border text-muted-foreground" : TONE[tone],
+          (idle || disabled) && "opacity-50",
         )}
       >
         {icon}
       </div>
-      <div className="whitespace-nowrap rounded bg-background/80 px-1.5 text-center">
+      <div className={cn("whitespace-nowrap rounded bg-background/80 px-1.5 text-center", disabled && "opacity-60")}>
         <p className="hud-label text-[0.6rem]">{label}</p>
-        <p className="readout text-xs text-foreground">{fmtKW(kw)} kW</p>
+        <p className={cn("readout text-xs", disabled ? "text-muted-foreground" : "text-foreground")}>{value}</p>
       </div>
     </div>
   );
 }
 
-function Breakdown({ label, value }: { label: string; value: number }) {
+function Breakdown({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between rounded-md border border-border bg-muted/40 px-3 py-2">
+    <div className="flex items-baseline justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="readout text-foreground">{fmtKW(value)}</dd>
+      <dd className={cn("readout", muted ? "text-muted-foreground" : "text-foreground")}>{value}</dd>
     </div>
   );
 }

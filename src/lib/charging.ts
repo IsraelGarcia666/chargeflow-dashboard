@@ -1,169 +1,215 @@
 /**
- * CHARGING LOGIC — single source of truth.
+ * CHARGING DECISION LOGIC — TypeScript translation of the original Streamlit
+ * app (app.py, "EV Charging Optimizer").
  *
- * ⚠️ PLACEHOLDER: these rules are a stand-in until the original charging logic
- * is supplied. Replace the bodies of these functions with the original code and
- * keep the exported signatures so the dashboard keeps working unchanged.
+ * The formulas, constants and recommendation rules below mirror app.py line for
+ * line. Do not change them without changing the reference implementation.
  *
- * Everything here is pure (no React, no timers, no I/O) so it can be unit-tested
- * and runs fully in the browser for a static deployment.
+ * Units follow the original: prices in c/kWh, power in kW, money in €.
+ * Costs are for one hour of charging at the given kW (kW × c/kWh / 100 = €).
+ *
+ * Everything here is pure (no React, no timers, no I/O).
  */
 
-export type ChargeMode = "solar" | "smart" | "boost";
+// ---------- PRICE COMPONENTS (variable, c/kWh) ----------
+export const ELECTRICITY_TAX = 2.81; // Electricity tax 1
+export const STOCKPILE_FEE = 0.02; // Strategic stockpile fee
+export const SELLER_MARGIN = 0.6; // Electricity seller margin
 
-export interface ChargerConfig {
-  /** Usable battery capacity in kWh. */
-  batteryKWh: number;
-  /** Grid voltage per phase in volts. */
-  voltage: number;
-  /** Number of AC phases the charger uses. */
-  phases: number;
-  /** Lowest current (A) the charger can run at; below this it pauses. */
-  minCurrentA: number;
-  /** Highest current (A) the charger hardware allows. */
-  maxCurrentA: number;
-  /** Fraction of AC energy that ends up in the battery (0–1). */
-  efficiency: number;
-  /** Average consumption, used for range estimates (kWh per 100 km). */
-  consumptionKWhPer100km: number;
+// ---------- DISTRIBUTION (c/kWh) ----------
+export const DAY_DISTRIBUTION = 3.3; // 07:00–21:59
+export const NIGHT_DISTRIBUTION = 1.42; // 22:00–06:59
+
+// ---------- FIXED MONTHLY FEES (€/month) — never part of the timing decision ----------
+export const NETWORK_BASIC_CHARGE = 10.99;
+export const SELLER_BASIC_FEE = 4.96;
+export const FIXED_MONTHLY_FEES = NETWORK_BASIC_CHARGE + SELLER_BASIC_FEE;
+
+// ---------- INPUT LIMITS / DEFAULTS (as in app.py number inputs) ----------
+export const INPUT_LIMITS = {
+  solar: { min: 0, step: 0.1 },
+  price: { min: -100, max: 500, step: 0.1 },
+  demand: { min: 0, step: 0.1 },
+  nightPrice: { min: -100, max: 500, step: 0.1 },
+  hour: { min: 0, max: 23, step: 1 },
+} as const;
+
+export interface DecisionInputs {
+  /** Solar production (kW). */
+  solar: number;
+  /** Spot electricity price now (c/kWh). */
+  price: number;
+  /** EV charging demand (kW). */
+  demand: number;
+  /** Night spot electricity price (c/kWh). */
+  nightPrice: number;
+  /** Selected hour of day (0–23). */
+  hour: number;
 }
 
-export interface ChargeInputs {
-  mode: ChargeMode;
-  socPct: number;
-  targetPct: number;
-  /** User-selected current limit in amps. */
-  currentLimitA: number;
-  solarKW: number;
-  homeKW: number;
-  /** Whether the current hour is inside the planned smart-charging window. */
-  inPlannedWindow: boolean;
-}
-
-export interface PowerSplit {
-  solarToHome: number;
-  solarToCar: number;
-  solarToGrid: number;
-  gridToHome: number;
-  gridToCar: number;
-}
-
-export const DEFAULT_CHARGER: ChargerConfig = {
-  batteryKWh: 82,
-  voltage: 230,
-  phases: 3,
-  minCurrentA: 6,
-  maxCurrentA: 16,
-  efficiency: 0.92,
-  consumptionKWhPer100km: 16.5,
+export const DEFAULT_INPUTS: DecisionInputs = {
+  solar: 1.5,
+  price: 2.0,
+  demand: 2.8,
+  nightPrice: 2.0,
+  hour: 12,
 };
 
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+export type Recommendation = "BEST" | "GOOD" | "WAIT";
+export type Tariff = "Day distribution" | "Night distribution";
 
-/** Converts amps to AC kW for the configured charger. */
-export function ampsToKW(amps: number, cfg: ChargerConfig = DEFAULT_CHARGER): number {
-  return (amps * cfg.voltage * cfg.phases) / 1000;
+/** Python's built-in round() for a float to an integer (round half to even). */
+export function pyRound(x: number): number {
+  const floor = Math.floor(x);
+  const diff = x - floor;
+  if (diff === 0.5) return floor % 2 === 0 ? floor : floor + 1;
+  return Math.round(x);
 }
 
-/** AC power (kW) the charger should draw right now. 0 means paused. */
-export function computeChargePower(
-  input: ChargeInputs,
-  cfg: ChargerConfig = DEFAULT_CHARGER,
-): number {
-  if (input.socPct >= input.targetPct) return 0;
+/** Day/night distribution price for an hour: 07:00–21:59 day, 22:00–06:59 night. */
+export function distributionFor(hour: number): number {
+  return 7 <= hour && hour < 22 ? DAY_DISTRIBUTION : NIGHT_DISTRIBUTION;
+}
 
-  const limitA = clamp(input.currentLimitA, cfg.minCurrentA, cfg.maxCurrentA);
-  const maxKW = ampsToKW(limitA, cfg);
-  const minKW = ampsToKW(cfg.minCurrentA, cfg);
-  const surplusKW = Math.max(0, input.solarKW - input.homeKW);
+export function tariffFor(hour: number): Tariff {
+  return 7 <= hour && hour < 22 ? "Day distribution" : "Night distribution";
+}
 
-  let kw: number;
-  switch (input.mode) {
-    case "boost":
-      kw = maxKW;
-      break;
-    case "solar":
-      kw = surplusKW >= minKW ? Math.min(surplusKW, maxKW) : 0;
-      break;
-    case "smart":
-      kw = input.inPlannedWindow ? maxKW : surplusKW >= minKW ? Math.min(surplusKW, maxKW) : 0;
-      break;
+/** Variable all-in price (c/kWh): spot + tax + stockpile fee + margin + distribution. */
+export function allInPrice(spot: number, distribution: number): number {
+  return spot + ELECTRICITY_TAX + STOCKPILE_FEE + SELLER_MARGIN + distribution;
+}
+
+export type PriceAlert = "negative" | "very-high" | null;
+
+/** Spot price alert shown under the price input. */
+export function priceAlert(price: number): PriceAlert {
+  if (price <= 0) return "negative";
+  if (price > 100) return "very-high";
+  return null;
+}
+
+export interface Decision {
+  distribution: number;
+  tariff: Tariff;
+  /** Variable all-in price now (c/kWh). */
+  realPrice: number;
+  /** Grid usage now after solar (kW). */
+  grid: number;
+  /** What you pay now, after solar (€). */
+  cost: number;
+  /** What you would pay now without solar (€). */
+  fullGridCost: number;
+  /** Savings created by solar (€). */
+  solarSavings: number;
+  /** Night all-in price (c/kWh), always night distribution. */
+  nightRealPrice: number;
+  /** Night grid usage = full demand, no solar (kW). */
+  nightGrid: number;
+  /** Cost if you charge at night (€). */
+  nightCost: number;
+  /** Positive = charging now is better; negative = night is cheaper (€). */
+  savings: number;
+  savingsCents: number;
+  recommendation: Recommendation;
+  /** Explanation text as in the original app. */
+  explanation: string;
+  fixedMonthlyFees: number;
+}
+
+/** Recommendation rule copied from the original Excel / app.py logic. */
+export function recommend(grid: number, savings: number): Recommendation {
+  if (grid === 0) return "BEST";
+  if (savings > 0) return "BEST";
+  if (Math.abs(savings) < 0.01) return "GOOD";
+  return "WAIT";
+}
+
+export function explain(rec: Recommendation, grid: number, savings: number): string {
+  const savingsCents = pyRound(savings * 100);
+  if (rec === "BEST") {
+    if (grid === 0) return "BEST — Charging fully with solar";
+    return `BEST — Charging now saves ${Math.abs(savingsCents)} cents compared to night`;
   }
-
-  // Taper above 80% to protect the battery.
-  if (input.socPct > 80) {
-    const taper = 1 - ((input.socPct - 80) / 20) * 0.6;
-    kw = Math.max(kw > 0 ? minKW : 0, kw * taper);
-  }
-  return kw;
+  if (rec === "GOOD") return "GOOD — Cost is similar now and at night";
+  return `WAIT — Night is cheaper by ${Math.abs(savingsCents)} cents`;
 }
 
-/** Energy (kWh, from the wall) still needed to reach the target. */
-export function energyToTargetKWh(
-  socPct: number,
-  targetPct: number,
-  cfg: ChargerConfig = DEFAULT_CHARGER,
-): number {
-  const batteryKWh = (Math.max(0, targetPct - socPct) / 100) * cfg.batteryKWh;
-  return batteryKWh / cfg.efficiency;
-}
+export function computeDecision(input: DecisionInputs): Decision {
+  const { solar, price, demand, nightPrice, hour } = input;
 
-/** Hours to reach target at a given AC power. Infinity when paused. */
-export function timeToTargetHours(
-  socPct: number,
-  targetPct: number,
-  powerKW: number,
-  cfg: ChargerConfig = DEFAULT_CHARGER,
-): number {
-  const need = energyToTargetKWh(socPct, targetPct, cfg);
-  if (need <= 0) return 0;
-  if (powerKW <= 0) return Number.POSITIVE_INFINITY;
-  return need / powerKW;
-}
+  const distribution = distributionFor(hour);
+  const realPrice = allInPrice(price, distribution);
 
-/** Estimated driving range in km for a state of charge. */
-export function rangeKm(socPct: number, cfg: ChargerConfig = DEFAULT_CHARGER): number {
-  return ((socPct / 100) * cfg.batteryKWh * 100) / cfg.consumptionKWhPer100km;
-}
+  const grid = Math.max(0, demand - solar);
+  const cost = (grid * realPrice) / 100;
+  const fullGridCost = (demand * realPrice) / 100;
+  const solarSavings = fullGridCost - cost;
 
-/** Splits flows: solar serves home first, then car, then exports; grid covers the rest. */
-export function splitPowerSources(chargeKW: number, solarKW: number, homeKW: number): PowerSplit {
-  const solarToHome = Math.min(solarKW, homeKW);
-  const solarLeft = solarKW - solarToHome;
-  const solarToCar = Math.min(solarLeft, chargeKW);
+  const nightRealPrice = allInPrice(nightPrice, NIGHT_DISTRIBUTION);
+  const nightGrid = demand;
+  const nightCost = (nightGrid * nightRealPrice) / 100;
+
+  const savings = nightCost - cost;
+  const recommendation = recommend(grid, savings);
+
   return {
-    solarToHome,
-    solarToCar,
-    solarToGrid: solarLeft - solarToCar,
-    gridToHome: homeKW - solarToHome,
-    gridToCar: chargeKW - solarToCar,
+    distribution,
+    tariff: tariffFor(hour),
+    realPrice,
+    grid,
+    cost,
+    fullGridCost,
+    solarSavings,
+    nightRealPrice,
+    nightGrid,
+    nightCost,
+    savings,
+    savingsCents: pyRound(savings * 100),
+    recommendation,
+    explanation: explain(recommendation, grid, savings),
+    fixedMonthlyFees: FIXED_MONTHLY_FEES,
   };
 }
 
-/** Cost of grid energy for a session slice. */
-export function sessionCost(gridKWh: number, pricePerKWh: number): number {
-  return gridKWh * pricePerKWh;
+export interface SimulationHour {
+  hour: number;
+  /** All-in price (c/kWh). */
+  price: number;
+  /** Grid usage (kW). */
+  grid: number;
+  /** Cost (€). */
+  cost: number;
+  tariff: Tariff;
 }
 
 /**
- * Picks the cheapest hours between `fromHour` and `readyByHour` (wrapping past
- * midnight) to deliver `kWhNeeded` at `powerKW`. Returns the chosen hours (0–23).
+ * Daily simulation from app.py: the same spot price and solar value for every
+ * hour; only the distribution changes between day and night.
  */
-export function planChargingWindow(
-  hourlyPrices: number[],
-  kWhNeeded: number,
-  powerKW: number,
-  fromHour: number,
-  readyByHour: number,
-): number[] {
-  if (kWhNeeded <= 0 || powerKW <= 0) return [];
-  const hoursNeeded = Math.ceil(kWhNeeded / powerKW);
-  const span = (readyByHour - fromHour + 24) % 24 || 24;
-  const candidates = Array.from({ length: span }, (_, i) => (fromHour + i) % 24);
-  return candidates
-    .map((h) => ({ h, p: hourlyPrices[h] ?? Number.POSITIVE_INFINITY }))
-    .sort((a, b) => a.p - b.p || a.h - b.h)
-    .slice(0, hoursNeeded)
-    .map((c) => c.h)
-    .sort((a, b) => a - b);
+export function dailySimulation(input: DecisionInputs): SimulationHour[] {
+  return Array.from({ length: 24 }, (_, h) => {
+    const price = allInPrice(input.price, distributionFor(h));
+    const grid = Math.max(0, input.demand - input.solar);
+    return { hour: h, price, grid, cost: (grid * price) / 100, tariff: tariffFor(h) };
+  });
+}
+
+/** First hour with the lowest simulated cost (pandas idxmin behaviour). */
+export function bestHour(sim: SimulationHour[]): { hour: number; cost: number } {
+  let best = sim[0] ?? { hour: 0, cost: 0 };
+  for (const s of sim) if (s.cost < best.cost) best = s;
+  return { hour: best.hour, cost: best.cost };
+}
+
+/**
+ * Display helper for the energy-flow picture (not part of app.py's decision):
+ * solar covers the car first; the grid covers the rest, as in grid = max(0, demand − solar).
+ * Solar beyond the car's demand is not modelled by the original app.
+ */
+export function flowSplit(input: Pick<DecisionInputs, "solar" | "demand">) {
+  const gridToCar = Math.max(0, input.demand - input.solar);
+  const solarToCar = input.demand - gridToCar;
+  const unusedSolar = Math.max(0, input.solar - input.demand);
+  return { solarToCar, gridToCar, unusedSolar };
 }

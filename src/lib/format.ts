@@ -1,8 +1,4 @@
-export function fmtClock(hour: number): string {
-  const h = Math.floor(hour) % 24;
-  const m = Math.floor((hour - Math.floor(hour)) * 60);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
+import { pyRound } from "./charging";
 
 export function fmtHour(h: number): string {
   return `${String(h % 24).padStart(2, "0")}:00`;
@@ -43,4 +39,19 @@ export function fmtHourRanges(hours: number[]): string {
     tail[1] = head[1] + 24;
   }
   return ranges.map(([a, b]) => `${fmtHour(a)}–${fmtHour(b + 1)}`).join(", ");
+}
+
+/** "0.11 € (11 cents)" — the money format used by the original app. */
+export function fmtEuroCents(v: number): string {
+  return `${v.toFixed(2)} € (${pyRound(v * 100)} cents)`;
+}
+
+export function fmtCents(v: number): string {
+  return `${v.toFixed(2)} c/kWh`;
+}
+
+export function fmtMonth(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[(m ?? 1) - 1] ?? ""} ${y ?? ""}`;
 }
