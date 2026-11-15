@@ -1,55 +1,40 @@
-import { BatteryCharging, Clock, Coins, Gauge } from "lucide-react";
-import type { ReactNode } from "react";
+import { BatteryCharging, Clock, Coins, Gauge, Plug, Route as RouteIcon, Settings2, Sun, Zap } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import evProfile from "@/assets/ev-profile.jpg";
-import { fmtDuration, fmtEuro, fmtHour, fmtKW } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { pyRound } from "@/lib/charging";
+import { fmtCents, fmtDuration, fmtKW } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { ChargingSim } from "@/hooks/use-charging-sim";
+import type { Optimizer } from "@/hooks/use-optimizer";
 
-import { StatusChip } from "./HudPanel";
+import { DataTag, RECOMMENDATION_TONE, StatusChip } from "./HudPanel";
+import { RecommendationBox } from "./ResultsPanel";
+import { VehicleDialog } from "./VehicleDialog";
 
 const SEGMENTS = 20;
 
-function chargeStatus({ state, derived }: ChargingSim) {
-  if (!state.active) return { label: "Paused", tone: "muted" as const, pulse: false };
-  if (state.socPct >= state.targetPct - 0.01)
-    return { label: "Target reached", tone: "solar" as const, pulse: false };
-  if (derived.chargeKW > 0) return { label: "Charging", tone: "primary" as const, pulse: true };
-  if (state.mode === "solar")
-    return { label: "Waiting for solar", tone: "muted" as const, pulse: true };
-  const next = derived.plan[0];
-  return {
-    label: next !== undefined ? `Scheduled · ${fmtHour(next)}` : "Waiting",
-    tone: "grid" as const,
-    pulse: false,
-  };
-}
-
-export function VehiclePanel({ sim }: { sim: ChargingSim }) {
-  const { state, derived } = sim;
-  const status = chargeStatus(sim);
-  const filled = Math.round((state.socPct / 100) * SEGMENTS);
-  const targetSeg = Math.round((state.targetPct / 100) * SEGMENTS);
-  const solarShare =
-    state.sessionKWh > 0.01 ? Math.round((state.sessionSolarKWh / state.sessionKWh) * 100) : 0;
+export function VehiclePanel({ opt }: { opt: Optimizer }) {
+  const { decision, vehicle, estimate, setVehicle } = opt;
+  const [open, setOpen] = useState(false);
 
   return (
-    <section className="hud-panel overflow-hidden" aria-label="Vehicle">
-      <div className="flex items-start justify-between gap-4 p-5 pb-0 sm:p-6 sm:pb-0">
+    <section className="hud-panel overflow-hidden" aria-label="Vehicle and charging decision">
+      <div className="flex flex-wrap items-start justify-between gap-3 p-5 pb-0 sm:p-6 sm:pb-0">
         <div>
-          <p className="hud-label mb-1">Vehicle · Arc GT</p>
-          <h2 className="text-lg font-semibold text-foreground">Charging session</h2>
+          <p className="hud-label mb-1">Charging decision</p>
+          <h2 className="text-lg font-semibold text-foreground">Should I charge now?</h2>
         </div>
-        <StatusChip tone={status.tone} pulse={status.pulse}>
-          {status.label}
+        <StatusChip tone={RECOMMENDATION_TONE[decision.recommendation]}>
+          {decision.recommendation}
         </StatusChip>
       </div>
 
-      <div className="grid items-center gap-2 lg:grid-cols-[minmax(0,1fr)_220px]">
+      <div className="grid items-center gap-2 lg:grid-cols-[minmax(0,1fr)_240px]">
         <div className="relative">
           <img
             src={evProfile}
-            alt="Arc GT electric car side profile"
+            alt="Electric car side profile illustration"
             width={1600}
             height={768}
             className="h-auto w-full object-cover"
@@ -59,58 +44,131 @@ export function VehiclePanel({ sim }: { sim: ChargingSim }) {
         </div>
 
         <div className="px-5 sm:px-6 lg:pl-0">
-          <p className="hud-label">State of charge</p>
-          <p className="readout text-6xl font-medium leading-none text-foreground sm:text-7xl">
-            {Math.floor(state.socPct)}
-            <span className="text-3xl text-primary">%</span>
-          </p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            <span className="readout text-foreground">{Math.round(derived.rangeKm)}</span> km range
-            · target <span className="readout text-foreground">{state.targetPct}%</span>
-          </p>
+          {vehicle && estimate ? (
+            <>
+              <p className="hud-label flex items-center gap-2">
+                Battery <DataTag kind="estimate" />
+              </p>
+              <p className="readout text-6xl font-medium leading-none text-foreground sm:text-7xl">
+                {Math.round(vehicle.currentPct)}
+                <span className="text-3xl text-brand">%</span>
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                ≈ <span className="readout text-foreground">{Math.round(estimate.currentRangeKm)}</span> km
+                · target <span className="readout text-foreground">{vehicle.targetPct}%</span>
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">Entered by you, not read from the car.</p>
+            </>
+          ) : (
+            <>
+              <p className="hud-label flex items-center gap-2">
+                Recommendation <DataTag kind="calculated" />
+              </p>
+              <p
+                className={cn(
+                  "font-display text-6xl font-bold leading-none tracking-[0.06em] sm:text-7xl",
+                  decision.recommendation === "BEST" && "text-solar",
+                  decision.recommendation === "GOOD" && "text-grid",
+                  decision.recommendation === "WAIT" && "text-destructive",
+                )}
+              >
+                {decision.recommendation}
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground">{decision.explanation.replace(/^\w+ — /, "")}</p>
+            </>
+          )}
+          <Button variant="cockpit" size="sm" className="mt-4" onClick={() => setOpen(true)}>
+            <Settings2 />
+            {vehicle ? "Edit vehicle" : "Add vehicle estimate"}
+          </Button>
         </div>
       </div>
 
-      <div className="px-5 sm:px-6">
-        <div
-          className="flex gap-1"
-          role="meter"
-          aria-label="Battery level"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(state.socPct)}
-        >
-          {Array.from({ length: SEGMENTS }, (_, i) => (
-            <span
-              key={i}
-              className={cn(
-                "h-3 flex-1 rounded-sm",
-                i < filled ? "bg-gradient-vehicle" : "bg-muted",
-                i < filled && i === filled - 1 && derived.chargeKW > 0 && "animate-pulse-soft",
-                i === targetSeg - 1 && "ring-1 ring-foreground/60",
-              )}
-            />
-          ))}
-        </div>
-      </div>
+      {vehicle && estimate && (
+        <>
+          <div className="px-5 sm:px-6">
+            <BatteryBar current={vehicle.currentPct} target={vehicle.targetPct} />
+            <RecommendationBox opt={opt} className="mt-4 text-sm" />
+          </div>
+          <div className="mt-6 flex items-center gap-2 px-5 pb-2 sm:px-6">
+            <span className="hud-label">Vehicle estimate</span>
+            <DataTag kind="estimate" />
+          </div>
+          <dl className="grid grid-cols-2 gap-px border-t border-border bg-border md:grid-cols-4">
+            <Stat icon={<BatteryCharging />} label="Energy needed">
+              {estimate.wallKWh.toFixed(1)}
+              <Unit>kWh from wall · {estimate.batteryKWh.toFixed(1)} to battery</Unit>
+            </Stat>
+            <Stat icon={<Clock />} label="Charging time">
+              {fmtDuration(estimate.hours)}
+              <Unit>at {fmtKW(vehicle.chargePowerKW)} kW</Unit>
+            </Stat>
+            <Stat icon={<RouteIcon />} label="Added range">
+              +{Math.round(estimate.addedRangeKm)}
+              <Unit>km</Unit>
+            </Stat>
+            <Stat icon={<Plug />} label="Charging losses">
+              {vehicle.lossPct}
+              <Unit>%</Unit>
+            </Stat>
+          </dl>
+        </>
+      )}
 
-      <dl className="grid grid-cols-2 gap-px border-t border-border bg-border mt-6 md:grid-cols-4">
-        <Stat icon={<Gauge />} label="Charge power">
-          {fmtKW(derived.chargeKW)}
-          <Unit>/ {fmtKW(derived.maxKW)} kW</Unit>
+      <div className="flex items-center gap-2 px-5 pb-2 pt-6 sm:px-6">
+        <span className="hud-label">This hour</span>
+        <DataTag kind="calculated" />
+      </div>
+      <dl className="grid grid-cols-2 gap-px border-t border-border bg-border md:grid-cols-4">
+        <Stat icon={<Gauge />} label="All-in price">
+          {fmtCents(decision.realPrice)}
         </Stat>
-        <Stat icon={<Clock />} label="Time to target">
-          {fmtDuration(derived.hoursToTarget)}
+        <Stat icon={<Zap />} label="Grid usage">
+          {fmtKW(decision.grid)}
+          <Unit>kW</Unit>
         </Stat>
-        <Stat icon={<BatteryCharging />} label="Added">
-          {state.sessionKWh.toFixed(1)}
-          <Unit>kWh · {solarShare}% solar</Unit>
+        <Stat icon={<Coins />} label="Cost now / hour">
+          {decision.cost.toFixed(2)} €<Unit>{pyRound(decision.cost * 100)} cents</Unit>
         </Stat>
-        <Stat icon={<Coins />} label="Session cost">
-          {fmtEuro(state.sessionCost)}
+        <Stat icon={<Sun />} label="Saved vs night">
+          {decision.savings.toFixed(2)} €<Unit>{decision.savingsCents} cents</Unit>
         </Stat>
       </dl>
+
+      <VehicleDialog
+        open={open}
+        onOpenChange={setOpen}
+        initial={vehicle}
+        onSave={setVehicle}
+        onRemove={() => setVehicle(null)}
+      />
     </section>
+  );
+}
+
+function BatteryBar({ current, target }: { current: number; target: number }) {
+  const filled = Math.round((current / 100) * SEGMENTS);
+  const targetSeg = Math.round((target / 100) * SEGMENTS);
+  return (
+    <div
+      className="flex gap-1"
+      role="meter"
+      aria-label="Estimated battery level"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(current)}
+    >
+      {Array.from({ length: SEGMENTS }, (_, i) => (
+        <span
+          key={i}
+          className={cn(
+            "h-3 flex-1 rounded-sm",
+            i < filled ? "bg-gradient-vehicle" : i < targetSeg ? "bg-brand/25" : "bg-muted",
+            i === targetSeg - 1 && "ring-1 ring-brand/80",
+          )}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -121,7 +179,7 @@ function Stat({ icon, label, children }: { icon: ReactNode; label: string; child
         {icon}
         {label}
       </dt>
-      <dd className="readout mt-1.5 text-xl text-foreground">{children}</dd>
+      <dd className="readout mt-1.5 text-base text-foreground sm:text-lg">{children}</dd>
     </div>
   );
 }

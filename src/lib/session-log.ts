@@ -99,7 +99,7 @@ function fromRecord(r: Record<string, unknown>): Raw {
     return Number.NaN;
   };
   return {
-    date: String(r.date ?? "").trim(),
+    date: String(r["date"] ?? "").trim(),
     durationMin: num("durationMin", "duration_min"),
     kWh: num("kWh", "energy_kwh"),
     solarKWh: num("solarKWh", "solar_kwh"),

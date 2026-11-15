@@ -26,7 +26,7 @@ export function InputPanel({ opt }: { opt: Optimizer }) {
         </Button>
       }
     >
-      <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+      <div className="grid grid-cols-2 items-end gap-x-3 gap-y-4">
         <NumberField
           label="Solar production"
           unit="kW"
@@ -81,7 +81,7 @@ export function InputPanel({ opt }: { opt: Optimizer }) {
       )}
 
       <div className="mt-6">
-        <div className="mb-3 flex items-baseline justify-between">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <span className="hud-label">Selected hour</span>
           <span className="readout text-sm text-foreground">
             {fmtHour(inputs.hour)} · <span className="text-muted-foreground">{decision.tariff}</span>

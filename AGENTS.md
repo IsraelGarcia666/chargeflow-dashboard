@@ -31,6 +31,9 @@ use the editor.
 
 ## Project rules
 
-- All charging rules live as pure functions in `src/lib/charging.ts`; UI and the simulation hook only call its exported functions. Why: the user's original charging logic must be dropped in there unchanged without touching the UI.
-- The app is a static frontend: no server functions, server routes, or backend; demo data lives in `src/lib/energy-data.ts` and `/` is prerendered in `vite.config.ts`. Why: target is eventual GitHub Pages hosting.
-- Live values come from `useChargingSim` (timers only inside `useEffect`). Why: keeps SSR/prerender deterministic and lets the build exit.
+- The charging decision is a line-for-line TypeScript translation of the user's Streamlit `app.py` in `src/lib/charging.ts` (pure functions, constants named as in app.py, Python-style `pyRound` for cents); `src/lib/charging.test.ts` pins its values. Why: the user's original math must stay identical; change it only if app.py changes.
+- Optional vehicle estimates (`src/lib/vehicle.ts`) and the user-recorded session log (`src/lib/session-log.ts`) are separate modules that never feed into the decision logic. Why: the user asked to keep them apart from the original recommendation.
+- Every displayed number carries a `DataTag` (calculated / estimate / recorded / simulated). Why: the app is a decision-support simulator, not a charger controller, and sources must be distinguishable.
+- The app is a static frontend: no server functions, server routes, or backend; `/` is prerendered in `vite.config.ts`, and user data (vehicle settings, sessions) lives only in localStorage, read inside `useEffect`. Why: target is GitHub Pages hosting and SSR/prerender must stay deterministic.
+- Public asset URLs are built from `import.meta.env.BASE_URL`. Why: the app will be served from a sub-path (`/ev-optimizer/`) once a base path is configured at deploy time.
+- Live state comes from `useOptimizer` (timers only inside `useEffect`). Why: keeps prerender deterministic and lets the build exit.
