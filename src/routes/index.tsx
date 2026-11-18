@@ -68,10 +68,12 @@ function Dashboard() {
         </div>
       </div>
 
-      <footer className="mt-2 flex flex-col items-center gap-2 border-t border-border pt-5 pb-2 text-center text-xs text-muted-foreground">
+      <footer className="mt-2 bg-slate-950/90 flex flex-col items-center gap-2 border-t border-border pt-5 pb-2 text-center text-xs text-muted-foreground">
         <p className="text-sm">
           <BrandWordmark className="text-sm" />
-          <span className="ml-2 text-foreground">Charge smarter. Save energy. Stay in control.</span>
+          <span className="ml-2 text-foreground">
+            Charge smarter. Save energy. Stay in control.
+          </span>
         </p>
         <p>
           Decision-support simulator · not a charger controller · all data stays in your browser
