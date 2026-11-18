@@ -4,13 +4,18 @@
 
 VoltReal is a responsive energy dashboard that helps drivers explore the best times to charge an electric vehicle **at home or on private premises**, especially where **solar panels are installed**. It brings together electricity prices, distribution tariffs, solar generation, and charging demand in a visual decision-support simulator. Solar panels are not required, but having them allows users to explore charging with their own solar production. **It is not intended for public charging stations or public charging networks.**
 
+**Live demo:** [VoltReal on Cloudflare](https://crimson-term-01c7.israelelhuecapantic.workers.dev/)  
+**Source code:** [GitHub repository](https://github.com/IsraelGarcia666/chargeflow-dashboard)  
+**Developer portfolio:** [israelgarciareal.dev](https://www.israelgarciareal.dev/)
+
 ![VoltReal's cinematic EV-themed background](public/Background_2.png)
 
-> **Project status:** Active development. The dashboard works locally; public deployment is being prepared.
+> **Project status:** A public Cloudflare test version is online. Integration into the portfolio at `/ev-optimizer/` is being prepared; the project is still in active development.
 
 ## What VoltReal does
 
 - **Charging guidance:** Presents a **BEST / GOOD / WAIT** recommendation based on the entered conditions.
+- **Optional EV battery and charging estimate:** Users can enter their vehicle's current battery level, target charge, battery capacity, charging power, consumption, and charging losses to estimate the energy needed, charging time, and additional driving range. These estimates apply to the **vehicle battery**, not a separate home battery, and do not affect the BEST / GOOD / WAIT recommendation.
 - **Energy and cost estimates:** Combines electricity prices, distribution charges, solar production, and EV charging demand.
 - **24-hour simulation:** Helps explore how charging conditions change throughout the day.
 - **Session history:** Provides a place to record and review charging sessions.
@@ -44,7 +49,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address printed in your terminal (currently typically `http://localhost:8080/`).
+Open the local address printed in your terminal. On the GitHub Pages subpath development branch, use `http://localhost:8080/ev-optimizer/`.
 
 To create a production build:
 
@@ -52,11 +57,11 @@ To create a production build:
 npm run build
 ```
 
-**Deployment note:** The current project generates a server-capable Cloudflare/Nitro build. It is **not yet a static GitHub Pages deployment**. Hosting and the intended `/ev-optimizer/` path are still being worked out.
+**Deployment note:** A static-file test version is already online on Cloudflare. The project also generates a Cloudflare/Nitro server build. The static output in `.output/public` has been tested locally at `/ev-optimizer/`, but integration into the existing GitHub Pages portfolio is **not yet complete**. Recent design and deployment work is still on development branches.
 
 ## Security and development status
 
-The project is under active development. Dependency audit warnings, including an upstream `picomatch` advisory, are being tracked and should be reviewed before public deployment. A successful build does not by itself mean all security issues are resolved.
+The public Cloudflare demo is a test release, not a final production launch. Dependency audit warnings, including an unresolved upstream `picomatch` advisory, are being tracked and should be reviewed before the final release. A successful build does not by itself mean all security issues are resolved.
 
 ## Credits
 
